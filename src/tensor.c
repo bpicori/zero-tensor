@@ -221,19 +221,19 @@ Tensor* tensor_relu(const Tensor* t) {
   return out;
 }
 
-Tensor* tensor_add_bias(const Tensor* mat, const Tensor* bias) {
-  /* mat is [B, N], bias is [N]. Each row of mat gets the same bias added. */
-  assert(mat->ndim == 2);
+Tensor* tensor_add_bias(const Tensor* in, const Tensor* bias) {
+  /* Input has any rank: [..., N]. Bias is 1D with size N (the last dim).
+     Same bias gets added to every "row of N" in the flat buffer.
+     Works for [B,N], [B,S,N], [B,H,S,N], etc.                          */
   assert(bias->ndim == 1);
-  assert(mat->dims[1] == bias->dims[0]);
+  assert(bias->dims[0] == in->dims[in->ndim - 1]);
 
-  size_t B = mat->dims[0];
-  size_t N = mat->dims[1];
-  Tensor* out = tensor_create(2, mat->dims);
-  for (size_t i = 0; i < B; i++) {
-    for (size_t j = 0; j < N; j++) {
-      out->data[i * N + j] = mat->data[i * N + j] + bias->data[j];
-    }
+  size_t N = in->dims[in->ndim - 1];
+  Tensor* out = tensor_create(in->ndim, in->dims);
+  /* The last dim is the innermost in memory (stride 1), so as `i` walks
+     the flat buffer, `i % N` cycles 0..N-1 across each row of features. */
+  for (size_t i = 0; i < in->element_count; i++) {
+    out->data[i] = in->data[i] + bias->data[i % N];
   }
   return out;
 }
@@ -247,6 +247,83 @@ float tensor_mse_loss(const Tensor* pred, const Tensor* target) {
     sum += d * d;
   }
   return sum / (float)n;
+}
+
+/* ------------------------------------------------------------------ */
+/* Backward (manual gradients)                                         */
+/* ------------------------------------------------------------------ */
+
+Tensor* tensor_mse_loss_backward(const Tensor* pred, const Tensor* target) {
+  /* d(loss)/d(pred_i) = (2/n) * (pred_i - target_i) */
+  assert_same_shape(pred, target);
+  Tensor* grad = tensor_create(pred->ndim, pred->dims);
+  size_t n = pred->element_count;
+  for (size_t i = 0; i < n; i++) {
+    grad->data[i] = 2.0f * (pred->data[i] - target->data[i]) / (float)n;
+  }
+  return grad;
+}
+
+Tensor* tensor_relu_backward(const Tensor* grad_out, const Tensor* input) {
+  /* Pass grad through where the forward input was positive, zero elsewhere. */
+  assert_same_shape(grad_out, input);
+  Tensor* grad_in = tensor_create(input->ndim, input->dims);
+  for (size_t i = 0; i < input->element_count; i++) {
+    grad_in->data[i] = input->data[i] > 0.0f ? grad_out->data[i] : 0.0f;
+  }
+  return grad_in;
+}
+
+Tensor* tensor_add_bias_backward_bias(const Tensor* grad_out) {
+  /* Bias was broadcast across every leading dim. Its grad is the sum
+     of grad_out across all axes except the last (feature) axis.
+     tensor_create zero-fills, so we just accumulate via +=.            */
+  size_t N = grad_out->dims[grad_out->ndim - 1];
+  size_t bias_dims[] = {N};
+  Tensor* grad_bias = tensor_create(1, bias_dims);
+  for (size_t i = 0; i < grad_out->element_count; i++) {
+    grad_bias->data[i % N] += grad_out->data[i];
+  }
+  return grad_bias;
+}
+
+/* Swap the last two axes (transpose-for-matmul). Works for any rank. */
+static Tensor* swap_last_two_axes(const Tensor* t) {
+  size_t nd = t->ndim;
+  size_t* axes = malloc(nd * sizeof(size_t));
+  for (size_t i = 0; i < nd; i++) axes[i] = i;
+  axes[nd - 1] = nd - 2;
+  axes[nd - 2] = nd - 1;
+  Tensor* out = tensor_permute(t, axes);
+  free(axes);
+  return out;
+}
+
+Tensor* tensor_matmul_backward_a(const Tensor* grad_out, const Tensor* b) {
+  /* grad_A = grad_out @ Bᵀ */
+  Tensor* b_T = swap_last_two_axes(b);
+  Tensor* grad_a = tensor_matmul(grad_out, b_T);
+  tensor_destroy(b_T);
+  return grad_a;
+}
+
+Tensor* tensor_matmul_backward_b(const Tensor* a, const Tensor* grad_out) {
+  /* grad_B = Aᵀ @ grad_out */
+  Tensor* a_T = swap_last_two_axes(a);
+  Tensor* grad_b = tensor_matmul(a_T, grad_out);
+  tensor_destroy(a_T);
+  return grad_b;
+}
+
+/* ------------------------------------------------------------------ */
+/* Optimizer (in-place)                                                */
+/* ------------------------------------------------------------------ */
+
+void tensor_sgd_step(Tensor* param, const Tensor* grad, float lr) {
+  assert_same_shape(param, grad);
+  for (size_t i = 0; i < param->element_count; i++) {
+    param->data[i] -= lr * grad->data[i];
+  }
 }
 
 void tensor_seed(unsigned int seed) { srand(seed); }

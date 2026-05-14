@@ -15,10 +15,7 @@ int main(void) {
 
   size_t in_dims[] = {4, 2};
   float x_data[] = {
-      0, 0,
-      0, 1,
-      1, 0,
-      1, 1,
+      0, 0, 0, 1, 1, 0, 1, 1,
   };
   Tensor* x = tensor_from_array(2, in_dims, x_data);
 
@@ -54,12 +51,12 @@ int main(void) {
     float loss = tensor_mse_loss(y, target);
 
     /* === Backward — gradients flow right-to-left through every op === */
-    Tensor* grad_y = tensor_mse_loss_backward(y, target);  /* [4, 1] */
+    Tensor* grad_y = tensor_mse_loss_backward(y, target); /* [4, 1] */
 
     /* Output layer: y = h @ W2 + b2 */
-    Tensor* grad_b2 = tensor_add_bias_backward_bias(grad_y);     /* [1]    */
-    Tensor* grad_W2 = tensor_matmul_backward_b(h, grad_y);       /* [8, 1] */
-    Tensor* grad_h = tensor_matmul_backward_a(grad_y, W2);       /* [4, 8] */
+    Tensor* grad_b2 = tensor_add_bias_backward_bias(grad_y); /* [1]    */
+    Tensor* grad_W2 = tensor_matmul_backward_b(h, grad_y);   /* [8, 1] */
+    Tensor* grad_h = tensor_matmul_backward_a(grad_y, W2);   /* [4, 8] */
     /*                                                             ↑↑↑
        This is the layer-to-layer transfer: take the loss gradient at
        layer 2's input (grad_y) and translate it into a gradient at
@@ -67,9 +64,9 @@ int main(void) {
        single-layer example. It is the heart of backprop.               */
 
     /* Hidden layer: h = relu(x @ W1 + b1) */
-    Tensor* grad_z1_b = tensor_relu_backward(grad_h, z1_b);      /* [4, 8] */
-    Tensor* grad_b1 = tensor_add_bias_backward_bias(grad_z1_b);  /* [8]    */
-    Tensor* grad_W1 = tensor_matmul_backward_b(x, grad_z1_b);    /* [2, 8] */
+    Tensor* grad_z1_b = tensor_relu_backward(grad_h, z1_b);     /* [4, 8] */
+    Tensor* grad_b1 = tensor_add_bias_backward_bias(grad_z1_b); /* [8]    */
+    Tensor* grad_W1 = tensor_matmul_backward_b(x, grad_z1_b);   /* [2, 8] */
 
     /* === Update all four parameter tensors === */
     tensor_sgd_step(W1, grad_W1, lr);
@@ -104,8 +101,7 @@ int main(void) {
 
   printf("\nfinal predictions:\n");
   for (size_t i = 0; i < 4; i++) {
-    printf("  [%g %g]  ->  %.4f   (target %g)\n", x->data[i * 2],
-           x->data[i * 2 + 1], y->data[i], target->data[i]);
+    printf("  [%g %g]  ->  %.4f   (target %g)\n", x->data[i * 2], x->data[i * 2 + 1], y->data[i], target->data[i]);
   }
 
   tensor_destroy(z1);

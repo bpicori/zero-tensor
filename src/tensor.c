@@ -37,9 +37,7 @@ Tensor* tensor_from_array(size_t ndim, const size_t* dims, const float* data) {
   return t;
 }
 
-Tensor* tensor_clone(const Tensor* t) {
-  return tensor_from_array(t->ndim, t->dims, t->data);
-}
+Tensor* tensor_clone(const Tensor* t) { return tensor_from_array(t->ndim, t->dims, t->data); }
 
 Tensor* tensor_rand(size_t ndim, const size_t* dims) {
   Tensor* t = tensor_create(ndim, dims);
@@ -186,9 +184,7 @@ float tensor_sum(const Tensor* t) {
   return sum;
 }
 
-float tensor_mean(const Tensor* t) {
-  return tensor_sum(t) / (float)t->element_count;
-}
+float tensor_mean(const Tensor* t) { return tensor_sum(t) / (float)t->element_count; }
 
 float tensor_max(const Tensor* t) {
   size_t n = t->element_count;

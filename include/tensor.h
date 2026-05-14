@@ -2,25 +2,83 @@
 #define TENSOR_H
 
 #include <stddef.h>
-#include <stdint.h>
-
-typedef enum {
-  DTYPE_BF16,
-  DTYPE_F32,
-} TensorDataType;
 
 typedef struct {
   size_t ndim;
   size_t* dims;
   size_t* strides;
-  uint8_t* data;
-  TensorDataType dtype;
-  size_t elem_size;
+  float* data;
 } Tensor;
 
-Tensor* tensor_create(size_t ndim, const size_t* dims, TensorDataType dtype);
-void tensor_destroy(Tensor* tensor);
+/* ------------------------------------------------------------------ */
+/* Creation / destruction                                              */
+/* ------------------------------------------------------------------ */
+Tensor* tensor_create(size_t ndim, const size_t* dims);
+Tensor* tensor_rand(size_t ndim, const size_t* dims);
+Tensor* tensor_from_array(size_t ndim, const size_t* dims, const float* data);
+Tensor* tensor_clone(const Tensor* t);
+void tensor_destroy(Tensor* t);
 
-void tensor_print_shape(const Tensor* tensor);
+/* ------------------------------------------------------------------ */
+/* Indexing / shape                                                    */
+/* ------------------------------------------------------------------ */
+float tensor_get(const Tensor* t, const size_t* idx);
+void tensor_set(Tensor* t, const size_t* idx, float v);
+Tensor* tensor_reshape(const Tensor* t, size_t ndim, const size_t* dims);
+
+/* ------------------------------------------------------------------ */
+/* Element-wise math (same-shape, no broadcasting)                     */
+/* ------------------------------------------------------------------ */
+Tensor* tensor_add(const Tensor* a, const Tensor* b);
+Tensor* tensor_sub(const Tensor* a, const Tensor* b);
+Tensor* tensor_mul(const Tensor* a, const Tensor* b); /* Hadamard, not matmul */
+Tensor* tensor_scalar_mul(const Tensor* a, float s);
+Tensor* tensor_scalar_add(const Tensor* a, float s);
+
+/* ------------------------------------------------------------------ */
+/* Reductions                                                          */
+/* ------------------------------------------------------------------ */
+float tensor_sum(const Tensor* t);
+float tensor_mean(const Tensor* t);
+float tensor_max(const Tensor* t);
+size_t tensor_argmax(const Tensor* t);
+
+/* ------------------------------------------------------------------ */
+/* Linear algebra (2D only)                                            */
+/* ------------------------------------------------------------------ */
+Tensor* tensor_matmul(const Tensor* a, const Tensor* b);
+Tensor* tensor_transpose(const Tensor* t);
+
+/* ------------------------------------------------------------------ */
+/* Activations / loss                                                  */
+/* ------------------------------------------------------------------ */
+Tensor* tensor_relu(const Tensor* t);
+float tensor_mse_loss(const Tensor* pred, const Tensor* target);
+
+/* ------------------------------------------------------------------ */
+/* Broadcasting (bias-only)                                            */
+/* ------------------------------------------------------------------ */
+Tensor* tensor_add_bias(const Tensor* mat /*[B,N]*/,
+                        const Tensor* bias /*[N]*/);
+
+/* ------------------------------------------------------------------ */
+/* Backward (manual gradients — one per forward op)                    */
+/* ------------------------------------------------------------------ */
+Tensor* tensor_matmul_backward_a(const Tensor* grad_out, const Tensor* b);
+Tensor* tensor_matmul_backward_b(const Tensor* a, const Tensor* grad_out);
+Tensor* tensor_relu_backward(const Tensor* grad_out, const Tensor* input);
+Tensor* tensor_add_bias_backward_bias(const Tensor* grad_out);
+Tensor* tensor_mse_loss_backward(const Tensor* pred, const Tensor* target);
+
+/* ------------------------------------------------------------------ */
+/* Optimizer (in-place)                                                */
+/* ------------------------------------------------------------------ */
+void tensor_sgd_step(Tensor* param, const Tensor* grad, float lr);
+
+/* ------------------------------------------------------------------ */
+/* Misc                                                                */
+/* ------------------------------------------------------------------ */
+void tensor_seed(unsigned int seed);
+void tensor_print_shape(const Tensor* t);
 
 #endif

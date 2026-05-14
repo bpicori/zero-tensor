@@ -36,6 +36,22 @@ Tensor* tensor_rand(size_t ndim, const size_t* dims) {
   return t;
 }
 
+float tensor_get(const Tensor* t, const size_t* idx) {
+  size_t offset = 0;
+  for (size_t i = 0; i < t->ndim; i++) {
+    offset += idx[i] * t->strides[i];
+  }
+  return t->data[offset];
+}
+
+void tensor_set(Tensor* t, const size_t* idx, float v) {
+  size_t offset = 0;
+  for (size_t i = 0; i < t->ndim; i++) {
+    offset += idx[i] * t->strides[i];
+  }
+  t->data[offset] = v;
+}
+
 void tensor_seed(unsigned int seed) { srand(seed); }
 
 void tensor_destroy(Tensor* t) {

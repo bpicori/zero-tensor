@@ -5,12 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static size_t tensor_numel(const Tensor* t) {
-  size_t n = 1;
-  for (size_t i = 0; i < t->ndim; i++) n *= t->dims[i];
-  return n;
-}
-
 static void assert_same_shape(const Tensor* a, const Tensor* b) {
   assert(a->ndim == b->ndim);
   for (size_t i = 0; i < a->ndim; i++) assert(a->dims[i] == b->dims[i]);
@@ -25,20 +19,21 @@ Tensor* tensor_create(size_t ndim, const size_t* dims) {
 
   /* Row-major (C-order) strides, counted in elements.
      The last dim has stride 1; each earlier dim multiplies by the size
-     of all dims to its right. */
-  size_t numel = 1;
+     of all dims to its right. The running product is also the element_count. */
+  size_t element_count = 1;
   for (size_t i = ndim; i > 0; i--) {
-    t->strides[i - 1] = numel;
-    numel *= dims[i - 1];
+    t->strides[i - 1] = element_count;
+    element_count *= dims[i - 1];
   }
+  t->element_count = element_count;
 
-  t->data = calloc(numel, sizeof(float));
+  t->data = calloc(element_count, sizeof(float));
   return t;
 }
 
 Tensor* tensor_from_array(size_t ndim, const size_t* dims, const float* data) {
   Tensor* t = tensor_create(ndim, dims);
-  memcpy(t->data, data, tensor_numel(t) * sizeof(float));
+  memcpy(t->data, data, t->element_count * sizeof(float));
   return t;
 }
 
@@ -48,7 +43,7 @@ Tensor* tensor_clone(const Tensor* t) {
 
 Tensor* tensor_rand(size_t ndim, const size_t* dims) {
   Tensor* t = tensor_create(ndim, dims);
-  size_t n = tensor_numel(t);
+  size_t n = t->element_count;
   for (size_t i = 0; i < n; i++) {
     t->data[i] = (float)rand() / ((float)RAND_MAX + 1.0f);
   }
@@ -80,7 +75,7 @@ Tensor* tensor_permute(const Tensor* t, const size_t* axis_order) {
 
   size_t* src_idx = calloc(nd, sizeof(size_t));
   size_t* dst_idx = malloc(nd * sizeof(size_t));
-  size_t n = tensor_numel(t);
+  size_t n = t->element_count;
 
   for (size_t flat = 0; flat < n; flat++) {
     /* dst_idx[i] = src_idx[axis_order[i]] : new axis i pulls from old axis. */
@@ -145,7 +140,7 @@ Tensor* tensor_matmul(const Tensor* a, const Tensor* b) {
 Tensor* tensor_add(const Tensor* a, const Tensor* b) {
   assert_same_shape(a, b);
   Tensor* c = tensor_create(a->ndim, a->dims);
-  size_t n = tensor_numel(a);
+  size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] + b->data[i];
   return c;
 }
@@ -153,7 +148,7 @@ Tensor* tensor_add(const Tensor* a, const Tensor* b) {
 Tensor* tensor_sub(const Tensor* a, const Tensor* b) {
   assert_same_shape(a, b);
   Tensor* c = tensor_create(a->ndim, a->dims);
-  size_t n = tensor_numel(a);
+  size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] - b->data[i];
   return c;
 }
@@ -161,21 +156,21 @@ Tensor* tensor_sub(const Tensor* a, const Tensor* b) {
 Tensor* tensor_mul(const Tensor* a, const Tensor* b) {
   assert_same_shape(a, b);
   Tensor* c = tensor_create(a->ndim, a->dims);
-  size_t n = tensor_numel(a);
+  size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] * b->data[i];
   return c;
 }
 
 Tensor* tensor_scalar_mul(const Tensor* a, float s) {
   Tensor* c = tensor_create(a->ndim, a->dims);
-  size_t n = tensor_numel(a);
+  size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] * s;
   return c;
 }
 
 Tensor* tensor_scalar_add(const Tensor* a, float s) {
   Tensor* c = tensor_create(a->ndim, a->dims);
-  size_t n = tensor_numel(a);
+  size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] + s;
   return c;
 }
@@ -185,18 +180,18 @@ Tensor* tensor_scalar_add(const Tensor* a, float s) {
 /* ------------------------------------------------------------------ */
 
 float tensor_sum(const Tensor* t) {
-  size_t n = tensor_numel(t);
+  size_t n = t->element_count;
   float sum = 0.0f;
   for (size_t i = 0; i < n; i++) sum += t->data[i];
   return sum;
 }
 
 float tensor_mean(const Tensor* t) {
-  return tensor_sum(t) / (float)tensor_numel(t);
+  return tensor_sum(t) / (float)t->element_count;
 }
 
 float tensor_max(const Tensor* t) {
-  size_t n = tensor_numel(t);
+  size_t n = t->element_count;
   float m = t->data[0];
   for (size_t i = 1; i < n; i++) {
     if (t->data[i] > m) m = t->data[i];
@@ -205,12 +200,53 @@ float tensor_max(const Tensor* t) {
 }
 
 size_t tensor_argmax(const Tensor* t) {
-  size_t n = tensor_numel(t);
+  size_t n = t->element_count;
   size_t best = 0;
   for (size_t i = 1; i < n; i++) {
     if (t->data[i] > t->data[best]) best = i;
   }
   return best;
+}
+
+/* ------------------------------------------------------------------ */
+/* Activations / loss / bias broadcast                                 */
+/* ------------------------------------------------------------------ */
+
+Tensor* tensor_relu(const Tensor* t) {
+  Tensor* out = tensor_create(t->ndim, t->dims);
+  size_t n = t->element_count;
+  for (size_t i = 0; i < n; i++) {
+    out->data[i] = t->data[i] > 0.0f ? t->data[i] : 0.0f;
+  }
+  return out;
+}
+
+Tensor* tensor_add_bias(const Tensor* mat, const Tensor* bias) {
+  /* mat is [B, N], bias is [N]. Each row of mat gets the same bias added. */
+  assert(mat->ndim == 2);
+  assert(bias->ndim == 1);
+  assert(mat->dims[1] == bias->dims[0]);
+
+  size_t B = mat->dims[0];
+  size_t N = mat->dims[1];
+  Tensor* out = tensor_create(2, mat->dims);
+  for (size_t i = 0; i < B; i++) {
+    for (size_t j = 0; j < N; j++) {
+      out->data[i * N + j] = mat->data[i * N + j] + bias->data[j];
+    }
+  }
+  return out;
+}
+
+float tensor_mse_loss(const Tensor* pred, const Tensor* target) {
+  assert_same_shape(pred, target);
+  size_t n = pred->element_count;
+  float sum = 0.0f;
+  for (size_t i = 0; i < n; i++) {
+    float d = pred->data[i] - target->data[i];
+    sum += d * d;
+  }
+  return sum / (float)n;
 }
 
 void tensor_seed(unsigned int seed) { srand(seed); }

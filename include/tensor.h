@@ -5,6 +5,7 @@
 
 typedef struct {
   size_t ndim;
+  size_t element_count;     /* total element count = product of dims, cached */
   size_t* dims;
   size_t* strides;
   float* data;

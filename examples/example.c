@@ -2,27 +2,53 @@
 
 #include "tensor.h"
 
+static void print_flat(const char* name, const Tensor* t) {
+  printf("%-12s = [", name);
+  for (size_t i = 0; i < t->dims[0]; i++) {
+    printf(" %5.1f", t->data[i]);
+  }
+  printf(" ]\n");
+}
+
 int main(void) {
-  /* A 5D tensor — think [batch, channels, depth, height, width],
-     like a batch of 3D volumes (MRI scans, voxel grids, video). */
-  size_t dims[] = {2, 3, 4, 5, 6};
-  Tensor* t = tensor_create(5, dims);
-  tensor_print_shape(t);
+  /* Two flat 1D tensors, same shape. */
+  size_t dims[] = {4};
+  float a_data[] = {1, 2, 3, 4};
+  float b_data[] = {10, 20, 30, 40};
 
-  /* Write the *last* element: logical index [1, 2, 3, 4, 5].
-     Max valid index per dim is dims[i]-1, so this is the corner. */
-  size_t idx[] = {1, 2, 3, 4, 5};
-  tensor_set(t, idx, 99.0f);
+  Tensor* a = tensor_from_array(1, dims, a_data);
+  Tensor* b = tensor_from_array(1, dims, b_data);
+  print_flat("a", a);
+  print_flat("b", b);
 
-  printf("tensor_get([1,2,3,4,5]) = %.1f\n", tensor_get(t, idx));
+  /* === Element-wise binary ops === */
+  Tensor* sum_ab = tensor_add(a, b);   /* [11, 22, 33, 44] */
+  Tensor* dif_ab = tensor_sub(b, a);   /* [ 9, 18, 27, 36] */
+  Tensor* hmd_ab = tensor_mul(a, b);   /* [10, 40, 90, 160] (Hadamard) */
+  print_flat("a + b", sum_ab);
+  print_flat("b - a", dif_ab);
+  print_flat("a * b", hmd_ab);
 
-  /* Same value, looked up directly in the flat buffer.
-     offset = 1*strides[0] + 2*strides[1] + 3*strides[2]
-            + 4*strides[3] + 5*strides[4]
-            = 1*360 + 2*120 + 3*30 + 4*6 + 5*1
-            = 719 (the last slot — buffer has 2*3*4*5*6 = 720 floats) */
-  printf("t->data[719]            = %.1f\n", t->data[719]);
+  /* === Element-wise scalar ops === */
+  Tensor* a2 = tensor_scalar_mul(a, 2.0f); /* [2, 4, 6, 8] */
+  Tensor* a5 = tensor_scalar_add(a, 5.0f); /* [6, 7, 8, 9] */
+  print_flat("a * 2", a2);
+  print_flat("a + 5", a5);
 
-  tensor_destroy(t);
+  /* === Reductions (return scalars) === */
+  printf("\n");
+  printf("sum(a)    = %.2f   (expect 10.00)\n", tensor_sum(a));
+  printf("mean(a)   = %.2f   (expect  2.50)\n", tensor_mean(a));
+  printf("max(a)    = %.2f   (expect  4.00)\n", tensor_max(a));
+  printf("argmax(a) = %zu      (expect 3, the index of 4.0)\n",
+         tensor_argmax(a));
+
+  tensor_destroy(a);
+  tensor_destroy(b);
+  tensor_destroy(sum_ab);
+  tensor_destroy(dif_ab);
+  tensor_destroy(hmd_ab);
+  tensor_destroy(a2);
+  tensor_destroy(a5);
   return 0;
 }

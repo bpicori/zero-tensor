@@ -44,10 +44,16 @@ float tensor_max(const Tensor* t);
 size_t tensor_argmax(const Tensor* t);
 
 /* ------------------------------------------------------------------ */
-/* Linear algebra (2D only)                                            */
+/* Linear algebra                                                      */
 /* ------------------------------------------------------------------ */
+/* Batched matmul. Treats the last two dims of each tensor as the      */
+/* matrix; all leading dims are "batch" and must match exactly.        */
+/*   a: [..., M, K]   b: [..., K, N]   ->   out: [..., M, N]           */
 Tensor* tensor_matmul(const Tensor* a, const Tensor* b);
-Tensor* tensor_transpose(const Tensor* t);
+
+/* Reorder axes. `axis_order[i]` says which source axis becomes new    */
+/* axis i. For 2D transpose: tensor_permute(t, (size_t[]){1, 0}).      */
+Tensor* tensor_permute(const Tensor* t, const size_t* axis_order);
 
 /* ------------------------------------------------------------------ */
 /* Activations / loss                                                  */

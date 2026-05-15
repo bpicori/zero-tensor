@@ -4,12 +4,19 @@
 #include <stddef.h>
 #include <stdio.h>
 
+typedef enum {
+  TENSOR_CPU = 0,
+  TENSOR_GPU = 1,
+} TensorDevice;
+
 typedef struct {
   size_t ndim;
   size_t element_count; /* product of dims, cached at creation */
   size_t* dims;
   size_t* strides;
-  float* data;
+  float* data; /* host pointer; GPU tensors use shared MTLBuffer memory (macOS + Metal) */
+  TensorDevice device;
+  void* gpu_handle; /* retained id<MTLBuffer> when TENSOR_GPU; else NULL */
 } Tensor;
 
 /* ------------------------------------------------------------------ */
@@ -125,7 +132,8 @@ size_t tensor_argmax(const Tensor* t);
    a: [..., M, K]   b: [..., K, N]   ->   out: [..., M, N]
      [[1, 2, 3], [4, 5, 6]]  @  [[1, 2], [3, 4], [5, 6]]
         shape [2, 3]              shape [3, 2]
-     = [[22, 28], [49, 64]]    shape [2, 2]                           */
+     = [[22, 28], [49, 64]]    shape [2, 2]
+   If both inputs are TENSOR_GPU and built with USE_METAL=1, uses MPS on macOS. */
 Tensor* tensor_matmul(const Tensor* a, const Tensor* b);
 
 /* Reorder axes. new axis i adopts the size of old axis axis_order[i].
@@ -208,5 +216,19 @@ void tensor_seed(unsigned int seed);
 /* Print "Tensor(shape=[...], strides=[...])" to stdout.
      tensor_print_shape(t);                                           */
 void tensor_print_shape(const Tensor* t);
+
+/* ------------------------------------------------------------------ */
+/* GPU (Metal / MPS on macOS — build with USE_METAL=1)                */
+/* ------------------------------------------------------------------ */
+
+/* In-place: migrate backing memory to a shared Metal buffer (no-op if already GPU).
+   Requires build with USE_METAL=1; aborts if Metal is unavailable. */
+void tensor_move_to_gpu(Tensor* t);
+
+/* In-place: migrate to plain malloc-backed storage (no-op if already CPU). */
+void tensor_move_to_cpu(Tensor* t);
+
+/* True (non-zero) if built with Metal and a default GPU device exists. */
+int tensor_gpu_available(void);
 
 #endif

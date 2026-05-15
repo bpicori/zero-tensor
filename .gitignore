@@ -1,1 +1,3 @@
 examples/example
+examples/bench_matmul
+src/tensor_gpu.o

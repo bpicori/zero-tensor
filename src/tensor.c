@@ -6,9 +6,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef ZT_METAL
+extern int zt_gpu_available_impl(void);
+extern void* zt_gpu_buffer_alloc(size_t nbytes, float** host_out);
+extern void zt_gpu_buffer_release(void* handle);
+extern Tensor* tensor_matmul_gpu(const Tensor* a, const Tensor* b, int transA, int transB);
+extern Tensor* zt_tensor_clone_gpu(const Tensor* t);
+#endif
+
 static void assert_same_shape(const Tensor* a, const Tensor* b) {
   assert(a->ndim == b->ndim);
   for (size_t i = 0; i < a->ndim; i++) assert(a->dims[i] == b->dims[i]);
+}
+
+static void assert_cpu(const Tensor* t) { assert(t->device == TENSOR_CPU); }
+
+static void assert_matmul_shapes(const Tensor* a, const Tensor* b) {
+  assert(a->ndim == b->ndim);
+  size_t nd = a->ndim;
+  for (size_t i = 0; i + 2 < nd; i++) assert(a->dims[i] == b->dims[i]);
+  assert(a->dims[nd - 1] == b->dims[nd - 2]);
 }
 
 Tensor* tensor_create(size_t ndim, const size_t* dims) {
@@ -29,6 +46,8 @@ Tensor* tensor_create(size_t ndim, const size_t* dims) {
   t->element_count = element_count;
 
   t->data = calloc(element_count, sizeof(float));
+  t->device = TENSOR_CPU;
+  t->gpu_handle = NULL;
   return t;
 }
 
@@ -38,7 +57,18 @@ Tensor* tensor_from_array(size_t ndim, const size_t* dims, const float* data) {
   return t;
 }
 
-Tensor* tensor_clone(const Tensor* t) { return tensor_from_array(t->ndim, t->dims, t->data); }
+Tensor* tensor_clone(const Tensor* t) {
+#ifdef ZT_METAL
+  if (t->device == TENSOR_GPU) {
+    Tensor* out = zt_tensor_clone_gpu(t);
+    assert(out && "GPU clone failed");
+    return out;
+  }
+#endif
+  Tensor* out = tensor_create(t->ndim, t->dims);
+  memcpy(out->data, t->data, t->element_count * sizeof(float));
+  return out;
+}
 
 Tensor* tensor_rand(size_t ndim, const size_t* dims) {
   Tensor* t = tensor_create(ndim, dims);
@@ -50,6 +80,7 @@ Tensor* tensor_rand(size_t ndim, const size_t* dims) {
 }
 
 void tensor_fill_uniform(Tensor* t, float min, float max) {
+  assert_cpu(t);
   assert(min < max);
   float span = max - min;
   size_t n = t->element_count;
@@ -68,14 +99,17 @@ Tensor* tensor_rand_uniform(size_t ndim, const size_t* dims, float min, float ma
 
 void tensor_copy_into(Tensor* dst, const Tensor* src) {
   assert_same_shape(dst, src);
+  assert(dst->device == src->device);
   memcpy(dst->data, src->data, dst->element_count * sizeof(float));
 }
 
 size_t tensor_write_raw(const Tensor* t, FILE* f) {
+  assert_cpu(t);
   return fwrite(t->data, sizeof(float), t->element_count, f);
 }
 
 size_t tensor_read_raw(Tensor* t, FILE* f) {
+  assert_cpu(t);
   return fread(t->data, sizeof(float), t->element_count, f);
 }
 
@@ -96,6 +130,7 @@ void tensor_set(Tensor* t, const size_t* idx, float v) {
 }
 
 Tensor* tensor_permute(const Tensor* t, const size_t* axis_order) {
+  assert_cpu(t);
   size_t nd = t->ndim;
   size_t* new_dims = malloc(nd * sizeof(size_t));
   for (size_t i = 0; i < nd; i++) new_dims[i] = t->dims[axis_order[i]];
@@ -127,6 +162,19 @@ Tensor* tensor_permute(const Tensor* t, const size_t* axis_order) {
 Tensor* tensor_matmul(const Tensor* a, const Tensor* b) {
   /* Batched matmul: a: [..., M, K]  b: [..., K, N]  ->  c: [..., M, N].
      Leading dims (everything before the last two) must match exactly. */
+  assert_matmul_shapes(a, b);
+  if (a->device == TENSOR_GPU) {
+    assert(b->device == TENSOR_GPU);
+#ifdef ZT_METAL
+    Tensor* c = tensor_matmul_gpu(a, b, 0, 0);
+    assert(c);
+    return c;
+#else
+    assert(0 && "GPU tensor in a build without Metal");
+#endif
+  }
+  assert(b->device == TENSOR_CPU);
+
   size_t nd = a->ndim;
   size_t M = a->dims[nd - 2];
   size_t K = a->dims[nd - 1];
@@ -168,6 +216,8 @@ Tensor* tensor_matmul(const Tensor* a, const Tensor* b) {
 
 Tensor* tensor_add(const Tensor* a, const Tensor* b) {
   assert_same_shape(a, b);
+  assert_cpu(a);
+  assert_cpu(b);
   Tensor* c = tensor_create(a->ndim, a->dims);
   size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] + b->data[i];
@@ -176,6 +226,8 @@ Tensor* tensor_add(const Tensor* a, const Tensor* b) {
 
 Tensor* tensor_sub(const Tensor* a, const Tensor* b) {
   assert_same_shape(a, b);
+  assert_cpu(a);
+  assert_cpu(b);
   Tensor* c = tensor_create(a->ndim, a->dims);
   size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] - b->data[i];
@@ -184,6 +236,8 @@ Tensor* tensor_sub(const Tensor* a, const Tensor* b) {
 
 Tensor* tensor_mul(const Tensor* a, const Tensor* b) {
   assert_same_shape(a, b);
+  assert_cpu(a);
+  assert_cpu(b);
   Tensor* c = tensor_create(a->ndim, a->dims);
   size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] * b->data[i];
@@ -191,6 +245,7 @@ Tensor* tensor_mul(const Tensor* a, const Tensor* b) {
 }
 
 Tensor* tensor_scalar_mul(const Tensor* a, float s) {
+  assert_cpu(a);
   Tensor* c = tensor_create(a->ndim, a->dims);
   size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] * s;
@@ -198,6 +253,7 @@ Tensor* tensor_scalar_mul(const Tensor* a, float s) {
 }
 
 Tensor* tensor_scalar_add(const Tensor* a, float s) {
+  assert_cpu(a);
   Tensor* c = tensor_create(a->ndim, a->dims);
   size_t n = a->element_count;
   for (size_t i = 0; i < n; i++) c->data[i] = a->data[i] + s;
@@ -209,6 +265,7 @@ Tensor* tensor_scalar_add(const Tensor* a, float s) {
 /* ------------------------------------------------------------------ */
 
 float tensor_sum(const Tensor* t) {
+  assert_cpu(t);
   size_t n = t->element_count;
   float sum = 0.0f;
   for (size_t i = 0; i < n; i++) sum += t->data[i];
@@ -218,6 +275,7 @@ float tensor_sum(const Tensor* t) {
 float tensor_mean(const Tensor* t) { return tensor_sum(t) / (float)t->element_count; }
 
 float tensor_max(const Tensor* t) {
+  assert_cpu(t);
   size_t n = t->element_count;
   float m = t->data[0];
   for (size_t i = 1; i < n; i++) {
@@ -227,6 +285,7 @@ float tensor_max(const Tensor* t) {
 }
 
 size_t tensor_argmax(const Tensor* t) {
+  assert_cpu(t);
   size_t n = t->element_count;
   size_t best = 0;
   for (size_t i = 1; i < n; i++) {
@@ -240,6 +299,7 @@ size_t tensor_argmax(const Tensor* t) {
 /* ------------------------------------------------------------------ */
 
 Tensor* tensor_relu(const Tensor* t) {
+  assert_cpu(t);
   Tensor* out = tensor_create(t->ndim, t->dims);
   size_t n = t->element_count;
   for (size_t i = 0; i < n; i++) {
@@ -249,6 +309,7 @@ Tensor* tensor_relu(const Tensor* t) {
 }
 
 Tensor* tensor_tanh(const Tensor* t) {
+  assert_cpu(t);
   Tensor* out = tensor_create(t->ndim, t->dims);
   size_t n = t->element_count;
   for (size_t i = 0; i < n; i++) {
@@ -258,6 +319,8 @@ Tensor* tensor_tanh(const Tensor* t) {
 }
 
 Tensor* tensor_add_bias(const Tensor* in, const Tensor* bias) {
+  assert_cpu(in);
+  assert_cpu(bias);
   /* Input has any rank: [..., N]. Bias is 1D with size N (the last dim).
      Same bias gets added to every "row of N" in the flat buffer.
      Works for [B,N], [B,S,N], [B,H,S,N], etc.                          */
@@ -276,6 +339,8 @@ Tensor* tensor_add_bias(const Tensor* in, const Tensor* bias) {
 
 float tensor_mse_loss(const Tensor* pred, const Tensor* target) {
   assert_same_shape(pred, target);
+  assert_cpu(pred);
+  assert_cpu(target);
   size_t n = pred->element_count;
   float sum = 0.0f;
   for (size_t i = 0; i < n; i++) {
@@ -292,6 +357,8 @@ float tensor_mse_loss(const Tensor* pred, const Tensor* target) {
 Tensor* tensor_mse_loss_backward(const Tensor* pred, const Tensor* target) {
   /* d(loss)/d(pred_i) = (2/n) * (pred_i - target_i) */
   assert_same_shape(pred, target);
+  assert_cpu(pred);
+  assert_cpu(target);
   Tensor* grad = tensor_create(pred->ndim, pred->dims);
   size_t n = pred->element_count;
   for (size_t i = 0; i < n; i++) {
@@ -303,6 +370,8 @@ Tensor* tensor_mse_loss_backward(const Tensor* pred, const Tensor* target) {
 Tensor* tensor_relu_backward(const Tensor* grad_out, const Tensor* input) {
   /* Pass grad through where the forward input was positive, zero elsewhere. */
   assert_same_shape(grad_out, input);
+  assert_cpu(grad_out);
+  assert_cpu(input);
   Tensor* grad_in = tensor_create(input->ndim, input->dims);
   for (size_t i = 0; i < input->element_count; i++) {
     grad_in->data[i] = input->data[i] > 0.0f ? grad_out->data[i] : 0.0f;
@@ -312,6 +381,8 @@ Tensor* tensor_relu_backward(const Tensor* grad_out, const Tensor* input) {
 
 Tensor* tensor_tanh_backward(const Tensor* grad_out, const Tensor* forward_output) {
   assert_same_shape(grad_out, forward_output);
+  assert_cpu(grad_out);
+  assert_cpu(forward_output);
   Tensor* grad_in = tensor_create(forward_output->ndim, forward_output->dims);
   for (size_t i = 0; i < forward_output->element_count; i++) {
     float y = forward_output->data[i];
@@ -321,6 +392,7 @@ Tensor* tensor_tanh_backward(const Tensor* grad_out, const Tensor* forward_outpu
 }
 
 Tensor* tensor_add_bias_backward_bias(const Tensor* grad_out) {
+  assert_cpu(grad_out);
   /* Bias was broadcast across every leading dim. Its grad is the sum
      of grad_out across all axes except the last (feature) axis.
      tensor_create zero-fills, so we just accumulate via +=.            */
@@ -346,6 +418,17 @@ static Tensor* swap_last_two_axes(const Tensor* t) {
 }
 
 Tensor* tensor_matmul_backward_a(const Tensor* grad_out, const Tensor* b) {
+  if (grad_out->device == TENSOR_GPU) {
+    assert(b->device == TENSOR_GPU);
+#ifdef ZT_METAL
+    Tensor* grad_a = tensor_matmul_gpu(grad_out, b, 0, 1);
+    assert(grad_a);
+    return grad_a;
+#else
+    assert(0 && "GPU tensor in a build without Metal");
+#endif
+  }
+  assert(b->device == TENSOR_CPU);
   /* grad_A = grad_out @ Bᵀ */
   Tensor* b_T = swap_last_two_axes(b);
   Tensor* grad_a = tensor_matmul(grad_out, b_T);
@@ -354,6 +437,17 @@ Tensor* tensor_matmul_backward_a(const Tensor* grad_out, const Tensor* b) {
 }
 
 Tensor* tensor_matmul_backward_b(const Tensor* a, const Tensor* grad_out) {
+  if (a->device == TENSOR_GPU) {
+    assert(grad_out->device == TENSOR_GPU);
+#ifdef ZT_METAL
+    Tensor* grad_b = tensor_matmul_gpu(a, grad_out, 1, 0);
+    assert(grad_b);
+    return grad_b;
+#else
+    assert(0 && "GPU tensor in a build without Metal");
+#endif
+  }
+  assert(grad_out->device == TENSOR_CPU);
   /* grad_B = Aᵀ @ grad_out */
   Tensor* a_T = swap_last_two_axes(a);
   Tensor* grad_b = tensor_matmul(a_T, grad_out);
@@ -367,9 +461,55 @@ Tensor* tensor_matmul_backward_b(const Tensor* a, const Tensor* grad_out) {
 
 void tensor_sgd_step(Tensor* param, const Tensor* grad, float lr) {
   assert_same_shape(param, grad);
+  assert_cpu(param);
+  assert_cpu(grad);
   for (size_t i = 0; i < param->element_count; i++) {
     param->data[i] -= lr * grad->data[i];
   }
+}
+
+void tensor_move_to_gpu(Tensor* t) {
+  assert(t);
+  if (t->device == TENSOR_GPU) return;
+#ifdef ZT_METAL
+  assert(zt_gpu_available_impl() && "No Metal device");
+  float* host = NULL;
+  void* h = zt_gpu_buffer_alloc(t->element_count * sizeof(float), &host);
+  assert(h && host);
+  memcpy(host, t->data, t->element_count * sizeof(float));
+  free(t->data);
+  t->data = host;
+  t->gpu_handle = h;
+  t->device = TENSOR_GPU;
+#else
+  (void)t;
+  assert(0 && "Build with USE_METAL=1 on macOS");
+#endif
+}
+
+void tensor_move_to_cpu(Tensor* t) {
+  assert(t);
+  if (t->device == TENSOR_CPU) return;
+#ifdef ZT_METAL
+  float* host = (float*)malloc(t->element_count * sizeof(float));
+  assert(host);
+  memcpy(host, t->data, t->element_count * sizeof(float));
+  zt_gpu_buffer_release(t->gpu_handle);
+  t->data = host;
+  t->gpu_handle = NULL;
+  t->device = TENSOR_CPU;
+#else
+  (void)t;
+  assert(0);
+#endif
+}
+
+int tensor_gpu_available(void) {
+#ifdef ZT_METAL
+  return zt_gpu_available_impl();
+#else
+  return 0;
+#endif
 }
 
 void tensor_seed(unsigned int seed) { srand(seed); }
@@ -378,7 +518,15 @@ void tensor_destroy(Tensor* t) {
   if (!t) return;
   free(t->dims);
   free(t->strides);
-  free(t->data);
+  if (t->device == TENSOR_GPU) {
+#ifdef ZT_METAL
+    zt_gpu_buffer_release(t->gpu_handle);
+#else
+    free(t->data);
+#endif
+  } else {
+    free(t->data);
+  }
   free(t);
 }
 

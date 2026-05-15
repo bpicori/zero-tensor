@@ -1,6 +1,7 @@
 #include "tensor.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,36 @@ Tensor* tensor_rand(size_t ndim, const size_t* dims) {
     t->data[i] = (float)rand() / ((float)RAND_MAX + 1.0f);
   }
   return t;
+}
+
+void tensor_fill_uniform(Tensor* t, float min, float max) {
+  assert(min < max);
+  float span = max - min;
+  size_t n = t->element_count;
+  for (size_t i = 0; i < n; i++) {
+    float u = (float)rand() / ((float)RAND_MAX + 1.0f);
+    t->data[i] = min + span * u;
+  }
+}
+
+Tensor* tensor_rand_uniform(size_t ndim, const size_t* dims, float min, float max) {
+  assert(min < max);
+  Tensor* t = tensor_create(ndim, dims);
+  tensor_fill_uniform(t, min, max);
+  return t;
+}
+
+void tensor_copy_into(Tensor* dst, const Tensor* src) {
+  assert_same_shape(dst, src);
+  memcpy(dst->data, src->data, dst->element_count * sizeof(float));
+}
+
+size_t tensor_write_raw(const Tensor* t, FILE* f) {
+  return fwrite(t->data, sizeof(float), t->element_count, f);
+}
+
+size_t tensor_read_raw(Tensor* t, FILE* f) {
+  return fread(t->data, sizeof(float), t->element_count, f);
 }
 
 float tensor_get(const Tensor* t, const size_t* idx) {
@@ -217,6 +248,15 @@ Tensor* tensor_relu(const Tensor* t) {
   return out;
 }
 
+Tensor* tensor_tanh(const Tensor* t) {
+  Tensor* out = tensor_create(t->ndim, t->dims);
+  size_t n = t->element_count;
+  for (size_t i = 0; i < n; i++) {
+    out->data[i] = tanhf(t->data[i]);
+  }
+  return out;
+}
+
 Tensor* tensor_add_bias(const Tensor* in, const Tensor* bias) {
   /* Input has any rank: [..., N]. Bias is 1D with size N (the last dim).
      Same bias gets added to every "row of N" in the flat buffer.
@@ -266,6 +306,16 @@ Tensor* tensor_relu_backward(const Tensor* grad_out, const Tensor* input) {
   Tensor* grad_in = tensor_create(input->ndim, input->dims);
   for (size_t i = 0; i < input->element_count; i++) {
     grad_in->data[i] = input->data[i] > 0.0f ? grad_out->data[i] : 0.0f;
+  }
+  return grad_in;
+}
+
+Tensor* tensor_tanh_backward(const Tensor* grad_out, const Tensor* forward_output) {
+  assert_same_shape(grad_out, forward_output);
+  Tensor* grad_in = tensor_create(forward_output->ndim, forward_output->dims);
+  for (size_t i = 0; i < forward_output->element_count; i++) {
+    float y = forward_output->data[i];
+    grad_in->data[i] = grad_out->data[i] * (1.0f - y * y);
   }
   return grad_in;
 }

@@ -1,6 +1,6 @@
 # zero-tensor
 
-A tiny tensor library in C, written from scratch.
+A tiny tensor library in C, written from scratch
 
 
 ## Build
@@ -21,6 +21,5 @@ make run
 - Manual backward functions for every forward op
 - SGD optimizer
 
-The current example trains a two-layer MLP on XOR and drives the loss to zero. That's the proof the forward + backward + update pipeline hangs together end-to-end.
-
+The current example trains a two-layer MLP on XOR and drives the loss to zero.
 
